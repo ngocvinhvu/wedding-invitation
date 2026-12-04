@@ -3,6 +3,7 @@
 Usage: python tools/build.py   (run from the repo root)
 Outputs: index.html (thiệp mời), vinhphuong/index.html (trang chính), assets/
 """
+import hashlib
 import json
 import os
 import re
@@ -64,17 +65,46 @@ def download(url):
 
 GATE_TIMEOUT_MS = 6000
 
-# Closed-envelope intro for the main page: ids of the page's own envelope pieces.
-# back = open envelope (top `fold` share is the open flap), front = front pocket,
-# seal = wax seal, paper = section background.
+# Intro for the main page: the invitation page is shown on top of it until the guest taps
+# the wax seal (element `seal` of the invitation page). See assets/intro/envelope-intro.js.
 ENVELOPE_INTRO = {
-    "vinhphuong/index.html": {
-        "back": "IMAGE5", "front": "IMAGE9", "seal": "IMAGE15", "paper": "IMAGE3",
-        "fold": 0.43, "hint": "Chạm để mở thiệp",
-    },
+    "vinhphuong/index.html": {"src": "../index.html", "seal": "IMAGE7"},
 }
+INVITE_PAGE, MAIN_PAGE_DIR, INVITE_SEAL = "index.html", "vinhphuong/", "IMAGE7"
 
 INJECT_START, INJECT_END = "<!-- build:open-gate -->", "<!-- /build:open-gate -->"
+INVITE_START, INVITE_END = "<!-- build:invite -->", "<!-- /build:invite -->"
+
+
+def asset_version(rel):
+    """Short content hash, appended to injected asset urls so browsers drop stale copies."""
+    with open(os.path.join(ROOT, rel), "rb") as f:
+        return hashlib.sha1(f.read()).hexdigest()[:8]
+
+
+def inject_invite_entry(html):
+    """Invitation page: heartbeat on the wax seal; opened directly, go to the main page.
+
+    The main page shows this page as its intro (in an iframe, with ?embed=1), so guests
+    who open the invitation link land on the main page with the same ?name=... query.
+    """
+    html = re.sub(re.escape(INVITE_START) + ".*?" + re.escape(INVITE_END), "", html, flags=re.S)
+    redirect = (
+        "<script>if(window.top===window.self&&!/[?&]embed=1(&|$)/.test(location.search))"
+        "location.replace('%s'+location.search+location.hash);</script>" % MAIN_PAGE_DIR
+    )
+    heartbeat = (
+        "<style>@keyframes heartbeat{0%%,100%%{transform:scale(1)}14%%{transform:scale(1.16)}"
+        "28%%{transform:scale(1)}42%%{transform:scale(1.16)}70%%{transform:scale(1)}}"
+        "#%(s)s.ladi-animation>.ladi-image{animation-name:heartbeat!important;"
+        "animation-duration:1.4s!important;animation-timing-function:ease-in-out!important;"
+        "animation-delay:0s!important}"
+        "#%(s)s{cursor:pointer}"
+        "#%(s)s.env-seal-pop>.ladi-image{animation:none!important;transform:scale(1.5);opacity:0;"
+        "transition:transform .45s ease,opacity .45s ease}</style>" % {"s": INVITE_SEAL}
+    )
+    html = re.sub(r"(<head[^>]*>)", lambda m: m.group(1) + INVITE_START + redirect + INVITE_END, html, count=1)
+    return html.replace("</head>", INVITE_START + heartbeat + INVITE_END + "</head>", 1)
 
 
 def section1_bg_urls(html):
@@ -125,11 +155,10 @@ def inject_open_gate(html, out):
         % ("true" if intro else "false", json.dumps(urls), GATE_TIMEOUT_MS)
     )
     if intro:
-        cfg = dict(intro, urls={intro[k]: urls_by_id[intro[k]] for k in ("back", "front", "seal", "paper")
-                                if intro[k] in urls_by_id})
-        parts.append('<link rel="stylesheet" href="%sassets/intro/envelope-intro.css">' % prefix)
-        parts.append("<script>window.ENV_INTRO=%s;</script>" % json.dumps(cfg, ensure_ascii=False))
-        parts.append('<script src="%sassets/intro/envelope-intro.js" defer></script>' % prefix)
+        css, js = "assets/intro/envelope-intro.css", "assets/intro/envelope-intro.js"
+        parts.append('<link rel="stylesheet" href="%s%s?v=%s">' % (prefix, css, asset_version(css)))
+        parts.append("<script>window.ENV_INTRO=%s;</script>" % json.dumps(intro, ensure_ascii=False))
+        parts.append('<script src="%s%s?v=%s" defer></script>' % (prefix, js, asset_version(js)))
     parts.append(INJECT_END)
     return html.replace("</head>", "".join(parts) + "</head>", 1)
 
@@ -164,6 +193,8 @@ def build(src, out):
 
     # 4. let the opening (envelope) animation wait for its images
     html = inject_open_gate(html, out)
+    if out == INVITE_PAGE:
+        html = inject_invite_entry(html)
 
     dest = os.path.join(ROOT, out)
     os.makedirs(os.path.dirname(dest) or ROOT, exist_ok=True)
