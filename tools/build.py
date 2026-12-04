@@ -61,6 +61,41 @@ def download(url):
     return local_path(url)
 
 
+GATE_TIMEOUT_MS = 6000
+
+
+def inject_open_gate(html):
+    """Hold the first section's entrance animations until its images are loaded.
+
+    Ladi starts the animations as soon as the DOM is ready; served from GitHub Pages the
+    big envelope PNGs often arrive after the effect has played, so visitors only see the
+    final state. We hide SECTION1 and pause its animations until its background images
+    have loaded (or GATE_TIMEOUT_MS passes), then release them so the effect plays in full.
+    """
+    m = re.search(r'<div id="SECTION1".*?(?=<div id="SECTION2")', html, re.S)
+    if not m:
+        return html
+    ids = set(re.findall(r'id="([A-Z]+\d+)"', m.group(0)))
+    urls = []
+    for sel, body in re.findall(r"([^{}]+)\{([^{}]*background-image:\s*url\([^{}]*)\}", html):
+        if set(re.findall(r"#([A-Z]+\d+)", sel)) & ids:
+            for u in re.findall(r'url\("([^"]+)"\)', body):
+                if u not in urls:
+                    urls.append(u)
+    if not urls:
+        return html
+    preload = "".join('<link rel="preload" as="image" href="%s">' % u for u in urls)
+    gate = (
+        '<style id="open-gate-style">html.open-gate #SECTION1{visibility:hidden}'
+        "html.open-gate #SECTION1 *{animation-play-state:paused!important}</style>"
+        "<script id=\"open-gate\">(function(){var d=document.documentElement;d.classList.add('open-gate');"
+        "var u=%s,n=u.length,done=false;function go(){if(!done){done=true;d.classList.remove('open-gate');}}"
+        "u.forEach(function(s){var i=new Image();i.onload=i.onerror=function(){if(--n<=0)go();};i.src=s;});"
+        "setTimeout(go,%d);})();</script>" % (str(urls).replace("'", '"'), GATE_TIMEOUT_MS)
+    )
+    return html.replace("</head>", preload + gate + "</head>", 1)
+
+
 def build(src, out):
     print("Page", src)
     html = fetch(src).decode("utf-8")
@@ -88,6 +123,9 @@ def build(src, out):
     html = re.sub(r'<script src="/_osh/collect\.js"[^>]*></script>', "", html)
     html = re.sub(r'<link rel="canonical"[^>]*>', "", html)
     html = re.sub(r'<meta property="og:url"[^>]*>', "", html)
+
+    # 4. let the opening (envelope) animation wait for its images
+    html = inject_open_gate(html)
 
     dest = os.path.join(ROOT, out)
     os.makedirs(os.path.dirname(dest) or ROOT, exist_ok=True)
