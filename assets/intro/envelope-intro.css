@@ -1,0 +1,50 @@
+/* Closed-envelope intro: shown on top of the page until the guest taps the envelope. */
+html.env-lock, html.env-lock body { overflow: hidden !important; height: 100%; touch-action: none; }
+
+#env-intro {
+  position: fixed; inset: 0; z-index: 2147483000;
+  background: #f3f2ee center top / cover no-repeat;
+  cursor: pointer; -webkit-tap-highlight-color: transparent;
+  transition: opacity .7s ease;
+}
+#env-intro.env-fade { opacity: 0; pointer-events: none; }
+#env-intro .env-stage { position: absolute; inset: 0; perspective: 1400px; opacity: 0; transition: opacity .5s ease; }
+#env-intro.env-ready .env-stage { opacity: 1; }
+
+#env-intro .env-part { position: absolute; background: center / cover no-repeat; }
+#env-intro .env-back { z-index: 1; }
+#env-intro .env-front { z-index: 2; filter: drop-shadow(0 6px 10px rgba(60, 60, 50, .12)); }
+
+/* The flap is the top part of the open-envelope image, folded down along its bottom edge. */
+#env-intro .env-flap {
+  z-index: 3; overflow: hidden;
+  transform-origin: 50% 100%;
+  transform: rotateX(180deg);
+  transition: transform 1s cubic-bezier(.55, .05, .3, 1);
+  filter: drop-shadow(0 -4px 6px rgba(60, 60, 50, .18));
+}
+#env-intro .env-flap > div { position: absolute; left: 0; top: 0; background: center / cover no-repeat; }
+#env-intro.env-open .env-flap { transform: rotateX(0deg); z-index: 0; transition-delay: .25s; }
+
+#env-intro .env-seal {
+  z-index: 4; background: center / contain no-repeat;
+  filter: drop-shadow(0 3px 3px rgba(60, 60, 50, .35));
+  animation: env-pulse 1.6s ease-in-out infinite;
+  transition: opacity .35s ease, transform .35s ease;
+}
+#env-intro.env-open .env-seal { animation: none; opacity: 0; transform: scale(1.35); }
+
+#env-intro .env-hint {
+  position: absolute; left: 0; right: 0; text-align: center; z-index: 5;
+  font: 400 15px/1.4 "Lora", Georgia, serif; letter-spacing: 2px; text-transform: uppercase;
+  color: rgb(82, 97, 62); animation: env-blink 1.8s ease-in-out infinite;
+}
+#env-intro.env-open .env-hint { animation: none; opacity: 0; transition: opacity .3s ease; }
+
+@keyframes env-pulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.08); } }
+@keyframes env-blink { 0%, 100% { opacity: .45; } 50% { opacity: 1; } }
+
+@media (prefers-reduced-motion: reduce) {
+  #env-intro .env-seal, #env-intro .env-hint { animation: none; }
+  #env-intro .env-flap { transition-duration: .01s; }
+}

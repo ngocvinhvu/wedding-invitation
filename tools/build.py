@@ -3,6 +3,7 @@
 Usage: python tools/build.py   (run from the repo root)
 Outputs: index.html (thiệp mời), vinhphuong/index.html (trang chính), assets/
 """
+import json
 import os
 import re
 import urllib.parse
@@ -63,37 +64,74 @@ def download(url):
 
 GATE_TIMEOUT_MS = 6000
 
+# Closed-envelope intro for the main page: ids of the page's own envelope pieces.
+# back = open envelope (top `fold` share is the open flap), front = front pocket,
+# seal = wax seal, paper = section background.
+ENVELOPE_INTRO = {
+    "vinhphuong/index.html": {
+        "back": "IMAGE5", "front": "IMAGE9", "seal": "IMAGE15", "paper": "IMAGE3",
+        "fold": 0.43, "hint": "Chạm để mở thiệp",
+    },
+}
 
-def inject_open_gate(html):
-    """Hold the first section's entrance animations until its images are loaded.
+INJECT_START, INJECT_END = "<!-- build:open-gate -->", "<!-- /build:open-gate -->"
+
+
+def section1_bg_urls(html):
+    """{element id: background url} for the elements of SECTION1, in CSS order."""
+    m = re.search(r'<div id="SECTION1".*?(?=<div id="SECTION2")', html, re.S)
+    if not m:
+        return {}
+    ids = set(re.findall(r'id="([A-Z]+\d+)"', m.group(0)))
+    found = {}
+    for sel, body in re.findall(r"([^{}]+)\{([^{}]*background-image:\s*url\([^{}]*)\}", html):
+        url = re.search(r'url\("([^"]+)"\)', body).group(1)
+        for i in re.findall(r"#([A-Z]+\d+) > \.ladi-image > \.ladi-image-background", sel):
+            if i in ids:
+                found.setdefault(i, url)
+    return found
+
+
+def inject_open_gate(html, out):
+    """Hold the first section's entrance animations until they may play.
 
     Ladi starts the animations as soon as the DOM is ready; served from GitHub Pages the
     big envelope PNGs often arrive after the effect has played, so visitors only see the
-    final state. We hide SECTION1 and pause its animations until its background images
-    have loaded (or GATE_TIMEOUT_MS passes), then release them so the effect plays in full.
+    final state. We preload SECTION1's images and keep the section hidden with its
+    animations paused until window.openGate.release() is called: by the envelope intro
+    when the guest taps the envelope, otherwise once the images have loaded (or
+    GATE_TIMEOUT_MS passes).
     """
-    m = re.search(r'<div id="SECTION1".*?(?=<div id="SECTION2")', html, re.S)
-    if not m:
+    html = re.sub(re.escape(INJECT_START) + ".*?" + re.escape(INJECT_END), "", html, flags=re.S)
+    urls_by_id = section1_bg_urls(html)
+    if not urls_by_id:
         return html
-    ids = set(re.findall(r'id="([A-Z]+\d+)"', m.group(0)))
-    urls = []
-    for sel, body in re.findall(r"([^{}]+)\{([^{}]*background-image:\s*url\([^{}]*)\}", html):
-        if set(re.findall(r"#([A-Z]+\d+)", sel)) & ids:
-            for u in re.findall(r'url\("([^"]+)"\)', body):
-                if u not in urls:
-                    urls.append(u)
-    if not urls:
-        return html
-    preload = "".join('<link rel="preload" as="image" href="%s">' % u for u in urls)
-    gate = (
+    urls = list(dict.fromkeys(urls_by_id.values()))
+    intro = ENVELOPE_INTRO.get(out)
+    prefix = "../" * out.count("/")
+    parts = [INJECT_START]
+    parts += ['<link rel="preload" as="image" href="%s">' % u for u in urls]
+    parts.append(
         '<style id="open-gate-style">html.open-gate #SECTION1{visibility:hidden}'
-        "html.open-gate #SECTION1 *{animation-play-state:paused!important}</style>"
+        "html.open-gate #SECTION1 *{animation-play-state:paused!important}"
+        # keep delayed entrance animations at their first frame (hidden) while they wait
+        "#SECTION1 .ladi-animation>*{animation-fill-mode:backwards}</style>"
         "<script id=\"open-gate\">(function(){var d=document.documentElement;d.classList.add('open-gate');"
-        "var u=%s,n=u.length,done=false;function go(){if(!done){done=true;d.classList.remove('open-gate');}}"
+        "var done=false;function go(){if(!done){done=true;d.classList.remove('open-gate');}}"
+        "window.openGate={release:go};if(%s)return;"
+        "var u=%s,n=u.length;"
         "u.forEach(function(s){var i=new Image();i.onload=i.onerror=function(){if(--n<=0)go();};i.src=s;});"
-        "setTimeout(go,%d);})();</script>" % (str(urls).replace("'", '"'), GATE_TIMEOUT_MS)
+        "setTimeout(go,%d);})();</script>"
+        % ("true" if intro else "false", json.dumps(urls), GATE_TIMEOUT_MS)
     )
-    return html.replace("</head>", preload + gate + "</head>", 1)
+    if intro:
+        cfg = dict(intro, urls={intro[k]: urls_by_id[intro[k]] for k in ("back", "front", "seal", "paper")
+                                if intro[k] in urls_by_id})
+        parts.append('<link rel="stylesheet" href="%sassets/intro/envelope-intro.css">' % prefix)
+        parts.append("<script>window.ENV_INTRO=%s;</script>" % json.dumps(cfg, ensure_ascii=False))
+        parts.append('<script src="%sassets/intro/envelope-intro.js" defer></script>' % prefix)
+    parts.append(INJECT_END)
+    return html.replace("</head>", "".join(parts) + "</head>", 1)
 
 
 def build(src, out):
@@ -125,7 +163,7 @@ def build(src, out):
     html = re.sub(r'<meta property="og:url"[^>]*>', "", html)
 
     # 4. let the opening (envelope) animation wait for its images
-    html = inject_open_gate(html)
+    html = inject_open_gate(html, out)
 
     dest = os.path.join(ROOT, out)
     os.makedirs(os.path.dirname(dest) or ROOT, exist_ok=True)
