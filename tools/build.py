@@ -71,6 +71,7 @@ ENVELOPE_INTRO = {
     "vinhphuong/index.html": {"src": "../index.html", "seal": "IMAGE7"},
 }
 INVITE_PAGE, MAIN_PAGE_DIR, INVITE_SEAL = "index.html", "vinhphuong/", "IMAGE7"
+INVITE_GUEST_NAME = "HEADLINE5"  # filled by Ladi from ?name=; kept blank on purpose
 
 INJECT_START, INJECT_END = "<!-- build:open-gate -->", "<!-- /build:open-gate -->"
 INVITE_START, INVITE_END = "<!-- build:invite -->", "<!-- /build:invite -->"
@@ -100,8 +101,9 @@ def inject_invite_entry(html):
         "animation-duration:1.4s!important;animation-timing-function:ease-in-out!important;"
         "animation-delay:0s!important}"
         "#%(s)s{cursor:pointer}"
+        "#%(n)s{visibility:hidden!important}"
         "#%(s)s.env-seal-pop>.ladi-image{animation:none!important;transform:scale(1.5);opacity:0;"
-        "transition:transform .45s ease,opacity .45s ease}</style>" % {"s": INVITE_SEAL}
+        "transition:transform .45s ease,opacity .45s ease}</style>" % {"s": INVITE_SEAL, "n": INVITE_GUEST_NAME}
     )
     html = re.sub(r"(<head[^>]*>)", lambda m: m.group(1) + INVITE_START + redirect + INVITE_END, html, count=1)
     return html.replace("</head>", INVITE_START + heartbeat + INVITE_END + "</head>", 1)
